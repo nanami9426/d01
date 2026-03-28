@@ -28,6 +28,8 @@ def choose_action(policy: PolicyNet, obs: list[float]) -> tuple[int, torch.Tenso
 
 
 def compute_returns(rewards: list[float], gamma: float) -> torch.Tensor:
+    # G_t = r_t + gamma * r_{t+1} + gamma^2 * r_{t+2}...
+    # 给每个动作一个长期评分，让策略知道哪些动作当前看不出区别，但是长期更好
     returns = []
     discounted_sum = 0.0
 
@@ -60,6 +62,9 @@ def run_episode(env: gym.Env, policy: PolicyNet, gamma: float) -> tuple[torch.Te
         steps += 1
 
     returns = compute_returns(rewards, gamma)
+    # loss = - 选中动作的对数概率 * 这一步的长期收益
+    # torch要最小化loss,但是rl要最大化汇报
+    # 如果某个动作return高,就希望这个动作以后更容易被选中,也就是希望log_prob变大
     policy_loss = -(torch.stack(log_probs) * returns).sum()
     total_reward = float(sum(rewards))
     return policy_loss, total_reward, steps
