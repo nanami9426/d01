@@ -5,11 +5,35 @@ from typing import List, Tuple
 import gymnasium as gym
 from models.qnet import QNet
 import torch.nn.functional as F
-
+import copy
 from utils.evaluate import evaluate
+from collections import deque
+import random
+import numpy as np
 
 # Q(s,a) = Q(s,a) + lr * [R(s,a) + gamma * maxQ(s',a') - Q(s,a)]
 
+class ReplayBuffer:
+    def __init__(self, capacity: int):
+        self.buffer = deque(maxlen=capacity)
+
+    def add(self, obs, action, reward, next_obs, done):
+        self.buffer.append((obs, action, reward, next_obs, done))
+
+    def sample(self, batch_size: int):
+        batch = random.sample(self.buffer, batch_size)
+        obs, actions, rewards, next_obs, dones = zip(*batch)
+
+        obs = torch.from_numpy(np.array(obs)).float()
+        actions = torch.tensor(actions, dtype=torch.long)
+        rewards = torch.tensor(rewards, dtype=torch.float32)
+        next_obs = torch.from_numpy(np.array(next_obs))
+        dones = torch.tensor(dones, dtype=torch.float32)
+
+        return obs, actions, rewards, next_obs, dones
+
+    def __len__(self):
+        return len(self.buffer)
         
     
 def _choose_action(qnet: QNet, obs: List[float], epsilon: float, action_dim: int) -> int:
@@ -24,7 +48,8 @@ def _choose_action(qnet: QNet, obs: List[float], epsilon: float, action_dim: int
 
 
 def _run_episode(env: gym.Env, qnet: QNet, gamma: float, epsilon: float, action_dim: int,
-                optimizer: torch.optim.Optimizer) -> Tuple[torch.Tensor, float, int]:
+                optimizer: torch.optim.Optimizer, target_qnet: QNet, buffer: ReplayBuffer,
+                batch_size: int) -> Tuple[torch.Tensor, float, int]:
     obs, _ = env.reset()
     steps = 0
     done = False
@@ -36,35 +61,47 @@ def _run_episode(env: gym.Env, qnet: QNet, gamma: float, epsilon: float, action_
         episode_reward += reward
         steps += 1
         done = terminated or truncated
-        obs_tensor = torch.tensor(obs, dtype=torch.float32)
-        next_obs_tensor = torch.tensor(next_obs, dtype=torch.float32)
-        reward_tensor = torch.tensor(reward, dtype=torch.float32)
+        # 先存buffer
+        buffer.add(obs, action, reward, next_obs, done)
         
-        # 当前Q(s,a)
-        q_values = qnet(obs_tensor)
-        q_value = q_values[action]
-        
-        # R(s,a) + gamma * maxQ(s',a')
-        with torch.no_grad():
-            next_q_values = qnet(next_obs_tensor)
-            max_next_q = torch.max(next_q_values)
-            # 如果终止了，就没有未来回报了
-            target = reward_tensor if done else reward_tensor + gamma * max_next_q
-        loss = F.mse_loss(q_value, target)
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-        
-        losses.append(loss.item())
+        if len(buffer) >= batch_size:
+            obs_batch, action_batch, reward_batch, next_obs_batch, done_batch = buffer.sample(batch_size)
+            q_values: torch.Tensor = qnet(obs_batch)
+            
+            # gather(dim, index) 沿着dim维度取第index个元素的值
+            q_value = q_values.gather(1, action_batch.unsqueeze(1)).squeeze(1) # [B]
+            
+            # R(s,a) + gamma * maxQ(s',a')
+            with torch.no_grad():
+                next_q_values = target_qnet(next_obs_batch) # [B, action_dim]
+                max_next_q = next_q_values.max(dim=1).values # [B]
+                target = reward_batch + gamma * max_next_q * (1 - done_batch)
+            
+            loss = F.smooth_l1_loss(q_value, target)
+            optimizer.zero_grad()
+            loss.backward()
+            losses.append(loss.item())
+            optimizer.step()
+
         obs = next_obs
     mean_loss = sum(losses) / len(losses) if losses else 0.
     return mean_loss, episode_reward, steps
 
 
-def train(env: gym.Env, qnet: QNet, optimizer: torch.optim.Optimizer, episodes: int, gamma: float, epsilon: float):
+def train(env: gym.Env, qnet: QNet, optimizer: torch.optim.Optimizer, episodes: int, gamma: float, epsilon: float,
+          target_update_freq: int, buffer_capacity: int, batch_size: int):
+    buffer = ReplayBuffer(capacity=buffer_capacity)
+    target_qnet = copy.deepcopy(qnet)
+    target_qnet.eval()
     action_dim = qnet.action_dim
+    e = epsilon
     for episode in range(episodes):
-        mean_loss, episode_reward, steps = _run_episode(env=env, qnet=qnet, gamma=gamma, epsilon=epsilon, action_dim=action_dim, optimizer=optimizer)
+        e = max(0.05, e - epsilon / episodes)
+        mean_loss, episode_reward, steps = _run_episode(env=env, qnet=qnet, gamma=gamma, epsilon=e,
+                                                        action_dim=action_dim, optimizer=optimizer,
+                                                        target_qnet=target_qnet, buffer=buffer, batch_size=batch_size)
+        if (episode + 1) % target_update_freq == 0:
+            target_qnet.load_state_dict(qnet.state_dict())
         if (episode + 1) % 20 == 0:
             print(
                 f"Episode {episode + 1:3d} | reward={episode_reward:6.1f} | "

@@ -19,7 +19,8 @@ def main() -> None:
     qnet = QNet(obs_dim=obs_dim, action_dim=action_dim)
     optimizer = Adam(qnet.parameters())
     # rf.train(env=env, policy=policy, optimizer=optimizer, episodes=300, gamma=0.99)
-    ql.train(env=env, qnet=qnet, optimizer=optimizer, episodes=300, gamma=0.99, epsilon=0.5)
+    ql.train(env=env, qnet=qnet, optimizer=optimizer, episodes=500, gamma=0.7,
+             epsilon=0.8, target_update_freq=30, buffer_capacity=1000, batch_size=32)
 
 
 if __name__ == "__main__":
