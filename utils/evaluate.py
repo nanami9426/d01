@@ -2,7 +2,8 @@ import gymnasium as gym
 import torch
 import torch.nn as nn
 
-def evaluate(env: gym.Env, net: nn.Module, episodes: int = 5):
+def evaluate(env: gym.Env, net: nn.Module, episodes: int = 5, verbose: bool = True) -> float:
+    total_rewards = []
     for episode in range(1, episodes + 1):
         obs, _ = env.reset()
         total_reward = 0.0
@@ -17,4 +18,7 @@ def evaluate(env: gym.Env, net: nn.Module, episodes: int = 5):
             total_reward += reward
             steps += 1
             done = terminated or truncated
-        print(f"Eval Episode {episode}: reward={total_reward}, steps={steps}")
+        total_rewards.append(total_reward)
+        if verbose:
+            print(f"Eval Episode {episode}: reward={total_reward}, steps={steps}")
+    return float(sum(total_rewards) / len(total_rewards))
