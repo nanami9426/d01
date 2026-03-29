@@ -35,7 +35,6 @@ runs/
 tensorboard/
 tb_logs/
 checkpoints/
-models/
 artifacts/
 videos/
 recordings/
@@ -43,3 +42,4 @@ recordings/
 # Local environment/config
 .env
 *.local
+.codex
