@@ -8,6 +8,8 @@ class QNet(nn.Module):
             nn.ReLU(),
             nn.Linear(128, action_dim)
         )
+        self.obs_dim = obs_dim
+        self.action_dim = action_dim
     
     def forward(self, obs):
         return self.net(obs)
